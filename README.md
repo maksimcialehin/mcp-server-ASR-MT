@@ -15,8 +15,9 @@ MCP client ──MCP──► mcp-server-ASR-MT
  voice-agent)                                   └──► llama-server
 ```
 
-> Status: **stage 3: local models.** Every tool has a real backend: NLLB-200 (CTranslate2) or a
-> local LLM for translation, whisper.cpp for transcription, ECAPA for spoken language ID.
+> Status: **stage 4: evaluated.** Every tool has a real backend: NLLB-200 (CTranslate2) or a
+> local LLM for translation, whisper.cpp for transcription, ECAPA for spoken language ID; all
+> of them are measured on FLEURS in [docs/evaluation.md](docs/evaluation.md).
 
 ## Tools and resources
 
@@ -122,7 +123,8 @@ Notes on each:
   own detection never chose Belarusian).
 - **Whisper on the GPU.** The PyPI pywhispercpp wheel is CPU-only; the server warns when
   `use_gpu: true` meets it. For CUDA, rebuild it (and again after `uv sync`, which restores the
-  wheel):
+  wheel). Without system Python headers, add `-DPython_INCLUDE_DIR=...` from a uv-managed
+  Python to `CMAKE_ARGS`; CUDA 12.9 does not build against glibc 2.43 (docs/evaluation.md):
 
   ```bash
   PATH=/usr/local/cuda/bin:$PATH CUDACXX=/usr/local/cuda/bin/nvcc GGML_CUDA=1 \
@@ -171,6 +173,24 @@ First live run over MCP stdio, 3 FLEURS clips per language, audio as base64,
 Whisper large-v3-turbo on CPU: ~13 s per clip of 8–23 s; NLLB: 0.6–2.9 s per clip; ECAPA: well
 under a second. The weak link for Belarusian is ASR, which a fine-tuned Whisper would address.
 
+## Evaluation
+
+[docs/evaluation.md](docs/evaluation.md) has the method, the numbers and the commands. In short,
+on 143 FLEURS sentences per direction:
+
+| chrF | into en / pl | into be | p50 latency | Memory |
+|---|---|---|---|---|
+| Gemma 4 E4B (llama-server, GPU) | **44–60** | 33–35 | 0.5–0.8 s | 3.5 GB VRAM |
+| NLLB-600M int8 (CTranslate2, CPU) | 42–58 | **39–43** | 0.8–1.3 s | 0.7 GB RAM |
+| the same NLLB on the GPU | same | same | 0.12–0.19 s | 1.0 GB VRAM |
+
+So: the LLM into English and Polish, NLLB into Belarusian. Whisper large-v3-turbo: WER 5.0%
+(en), 6.9% (pl) and 51.6% (be); ECAPA identified the language of all 150 clips.
+
+```bash
+uv run python -m mcp_asr_mt.evaluation --help   # mt | asr | report
+```
+
 ## Configuration
 
 [`configs/config.yaml`](configs/config.yaml) is the single source of truth: each tool picks its
@@ -202,6 +222,7 @@ src/mcp_asr_mt/
 ├── audio.py        # audio input (path or base64, limits) and ffmpeg decoding to 16 kHz mono
 ├── languages.py    # supported languages and their codes per backend
 ├── download.py     # fetch / convert models
+├── evaluation/     # FLEURS evaluation: `python -m mcp_asr_mt.evaluation`
 ├── config.py
 └── cli.py          # `mcp-asr-mt config | serve | download`
 tests/              # in-process MCP client tests, a fake LLM server, stdio end to end,
@@ -217,5 +238,6 @@ tests/              # in-process MCP client tests, a fake LLM server, stdio end 
       terms in the prompt, retries, prompt-injection-safe prompt
 - [x] **3. `local` backends:** NLLB-200-distilled-600M (CTranslate2 int8, CPU), whisper.cpp,
       ECAPA LID, ffmpeg decoding, `download` command
-- [ ] **4. Evaluation:** LLM vs NLLB: chrF / COMET on FLEURS (en / pl / be), latency, memory
+- [x] **4. Evaluation:** LLM vs NLLB: chrF on FLEURS (en / pl / be), latency, memory;
+      Whisper WER, ECAPA accuracy ([docs/evaluation.md](docs/evaluation.md))
 - [ ] **5. Packaging:** streamable HTTP, Docker, docker-compose, demo

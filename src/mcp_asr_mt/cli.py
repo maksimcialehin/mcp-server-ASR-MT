@@ -23,12 +23,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("config", help="validate the config and print it with resolved paths")
+    commands.add_parser("serve", help="run the MCP server on the transport set in the config")
     args = parser.parse_args(argv)
 
     config = load_config(args.config)
     if args.command == "config":
         dumped = config.model_dump(mode="json")
         print(yaml.safe_dump(dumped, sort_keys=False, allow_unicode=True), end="")
+    elif args.command == "serve":
+        # Imported here so `config` stays fast and works without the server's dependencies.
+        from mcp_asr_mt.server import create_server
+
+        server = create_server(config)
+        if config.server.transport == "stdio":
+            # stdout is the protocol channel from here on: nothing else may print to it.
+            server.run("stdio")
+        else:
+            server.run("streamable-http", host=config.server.host, port=config.server.port)
     return 0
 
 

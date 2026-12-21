@@ -1,0 +1,160 @@
+"""The MCP layer: tools and resources over whichever backends the config selects."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from importlib.metadata import version
+from typing import Annotated
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ResourceNotFoundError, ToolError
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+from mcp_asr_mt.audio import AudioInputError, read_audio
+from mcp_asr_mt.backends import BackendError, Backends, build_backends
+from mcp_asr_mt.config import Config
+from mcp_asr_mt.glossary import Glossary
+from mcp_asr_mt.languages import LanguageCode
+from mcp_asr_mt.schemas import (
+    GlossaryMatches,
+    LanguageDetectionResult,
+    TranscriptionResult,
+    TranslationResult,
+)
+
+MAX_TEXT_CHARS = 5000
+
+INSTRUCTIONS = """\
+Speech and translation tools, focused on English, Polish and Belarusian \
+(Russian, Ukrainian and German are accepted too).
+- translate: translate text; omit source_lang to detect it.
+- detect_language: language of a text or an audio file.
+- transcribe: speech to text.
+- glossary_lookup (or the glossary://{term} resource): approved translations of domain terms. \
+Check it before translating technical text, and keep the approved terms."""
+
+AudioPath = Annotated[
+    str | None, Field(description="Path to an audio file on the server's machine")
+]
+AudioBase64 = Annotated[str | None, Field(description="Audio file content, base64-encoded")]
+
+
+@contextmanager
+def _as_tool_errors() -> Iterator[None]:
+    """Expected failures become tool errors the model can read and act on."""
+    try:
+        yield
+    except (BackendError, AudioInputError) as e:
+        raise ToolError(str(e)) from e
+
+
+def create_server(
+    config: Config, backends: Backends | None = None, glossary: Glossary | None = None
+) -> MCPServer:
+    backends = backends or build_backends(config)
+    glossary = glossary if glossary is not None else Glossary.load(config.glossary.path)
+    candidates = config.detect_language.languages
+
+    server = MCPServer(
+        config.server.name,
+        title="Speech & translation tools",
+        instructions=INSTRUCTIONS,
+        version=version("mcp-server-asr-mt"),
+    )
+    # Every tool only reads; none reaches beyond the configured backends.
+    read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+
+    @server.tool(annotations=read_only)
+    async def translate(
+        text: Annotated[str, Field(min_length=1, max_length=MAX_TEXT_CHARS)],
+        target_lang: Annotated[LanguageCode, Field(description="Language to translate into")],
+        source_lang: Annotated[
+            LanguageCode | None, Field(description="Language of the text; omit to detect it")
+        ] = None,
+    ) -> TranslationResult:
+        """Translate text between English, Polish, Belarusian, Russian, Ukrainian and German."""
+        source_detected = source_lang is None
+        with _as_tool_errors():
+            if source_lang is None:
+                source_lang = (await backends.detector.detect_text(text, candidates)).language
+            if source_lang == target_lang:
+                translated = text
+            else:
+                translated = await backends.translator.translate(text, source_lang, target_lang)
+        return TranslationResult(
+            text=translated,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            source_detected=source_detected,
+            backend=backends.translator.name,
+        )
+
+    @server.tool(annotations=read_only)
+    async def detect_language(
+        text: Annotated[str | None, Field(min_length=1, max_length=MAX_TEXT_CHARS)] = None,
+        audio_path: AudioPath = None,
+        audio_base64: AudioBase64 = None,
+    ) -> LanguageDetectionResult:
+        """Detect the language of a text or of speech. Pass exactly one input."""
+        with _as_tool_errors():
+            if text is not None:
+                if audio_path is not None or audio_base64 is not None:
+                    raise AudioInputError("Pass either text or audio, not both.")
+                detection = await backends.detector.detect_text(text, candidates)
+            else:
+                audio = read_audio(audio_path, audio_base64, config.audio)
+                detection = await backends.detector.detect_audio(audio, candidates)
+        return LanguageDetectionResult(
+            language=detection.language,
+            confidence=detection.confidence,
+            candidates=candidates,
+            backend=backends.detector.name,
+        )
+
+    @server.tool(annotations=read_only)
+    async def transcribe(
+        audio_path: AudioPath = None,
+        audio_base64: AudioBase64 = None,
+        language: Annotated[
+            LanguageCode | None, Field(description="Spoken language; omit to detect it")
+        ] = None,
+    ) -> TranscriptionResult:
+        """Transcribe speech from an audio file. Pass exactly one of audio_path, audio_base64."""
+        with _as_tool_errors():
+            audio = read_audio(audio_path, audio_base64, config.audio)
+            language_detected = language is None
+            if language is None:
+                language = (await backends.detector.detect_audio(audio, candidates)).language
+            transcription = await backends.transcriber.transcribe(audio, language)
+        return TranscriptionResult(
+            text=transcription.text,
+            language=transcription.language,
+            language_detected=language_detected,
+            backend=backends.transcriber.name,
+        )
+
+    @server.tool(annotations=read_only)
+    async def glossary_lookup(
+        term: Annotated[str, Field(min_length=1, description="Term in any language")],
+        target_lang: Annotated[
+            LanguageCode | None, Field(description="Return only translations into this language")
+        ] = None,
+    ) -> GlossaryMatches:
+        """Look up approved translations of a domain term. An empty list means no entry."""
+        return GlossaryMatches(query=term, entries=glossary.lookup(term, target_lang))
+
+    @server.resource(
+        "glossary://{term}",
+        title="Glossary entry",
+        description="Approved translations of a domain term, matched in any language",
+        mime_type="application/json",
+    )
+    def glossary_entry(term: str) -> str:
+        entries = glossary.lookup(term)
+        if not entries:
+            raise ResourceNotFoundError(f"No glossary entry for {term!r}.")
+        return GlossaryMatches(query=term, entries=entries).model_dump_json()
+
+    return server

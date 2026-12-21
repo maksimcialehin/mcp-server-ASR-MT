@@ -13,6 +13,8 @@ from typing import Annotated, Literal
 import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationInfo
 
+from mcp_asr_mt.languages import LanguageCode
+
 DEFAULT_CONFIG = Path("configs/config.yaml")
 CONFIG_ENV = "MCP_ASR_MT_CONFIG"
 
@@ -75,11 +77,18 @@ class TranscribeConfig(_Section):
 class DetectLanguageConfig(_Section):
     backend: Literal["fake", "ecapa", "llm"] = "fake"
     # Restricting the candidates is what made Belarusian detectable in voice-agent.
-    languages: list[str] = Field(default_factory=lambda: ["en", "pl", "be"], min_length=1)
+    languages: list[LanguageCode] = Field(default_factory=lambda: ["en", "pl", "be"], min_length=1)
 
 
 class GlossaryConfig(_Section):
     path: ConfigPath = Path("../data/glossary.yaml")
+
+
+class AudioConfig(_Section):
+    max_bytes: int = Field(25 * 1024 * 1024, ge=1)
+    # Lets tools read audio files by path. Fine for stdio (the client runs on this machine);
+    # turn it off when serving over HTTP, so remote clients can only send audio inline.
+    allow_paths: bool = True
 
 
 class ServerConfig(_Section):
@@ -95,6 +104,7 @@ class Config(_Section):
     transcribe: TranscribeConfig = Field(default_factory=dict)
     detect_language: DetectLanguageConfig = Field(default_factory=dict)
     glossary: GlossaryConfig = Field(default_factory=dict)
+    audio: AudioConfig = Field(default_factory=dict)
 
 
 def default_config_path() -> Path:

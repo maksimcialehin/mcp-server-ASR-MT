@@ -34,3 +34,7 @@ detect_language:
 
 glossary:
   path: ../data/glossary.yaml
+
+audio:
+  max_bytes: 26214400         # 25 MiB per request
+  allow_paths: true           # read audio by local path; set false when serving over HTTP

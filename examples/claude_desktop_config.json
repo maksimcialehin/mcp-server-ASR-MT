@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "asr-mt": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "/path/to/mcp-server-ASR-MT",
+        "mcp-asr-mt",
+        "serve"
+      ]
+    }
+  }
+}

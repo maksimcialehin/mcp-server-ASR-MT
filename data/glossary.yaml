@@ -1,0 +1,34 @@
+# Approved translations of domain terms. Preferred translation first.
+# Lookups match the term or any translation, ignoring case.
+entries:
+  - term: speech recognition
+    lang: en
+    translations:
+      pl: [rozpoznawanie mowy]
+      be: [распазнаванне маўлення]
+      ru: [распознавание речи]
+  - term: machine translation
+    lang: en
+    translations:
+      pl: [tłumaczenie maszynowe]
+      be: [машынны пераклад]
+      ru: [машинный перевод]
+  - term: language model
+    lang: en
+    translations:
+      pl: [model językowy]
+      be: [моўная мадэль]
+      ru: [языковая модель]
+  - term: neural network
+    lang: en
+    translations:
+      pl: [sieć neuronowa]
+      be: [нейронавая сетка]
+      ru: [нейронная сеть]
+  - term: dataset
+    lang: en
+    translations:
+      pl: [zbiór danych]
+      be: [набор даных]
+      ru: [набор данных, датасет]
+    note: "\"Датасет\" is common in Russian ML jargon; prefer the first form in formal text."

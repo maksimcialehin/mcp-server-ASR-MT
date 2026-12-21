@@ -13,7 +13,8 @@ def test_repo_config_loads_with_fake_backends():
     config = load_config(REPO_CONFIG)
     assert config.translate.backend == "fake"
     assert config.transcribe.backend == "fake"
-    assert config.detect_language.backend == "fake"
+    assert config.detect_language.text_backend == "fake"
+    assert config.detect_language.audio_backend == "fake"
     assert config.detect_language.languages == ["en", "pl", "be"]
 
 

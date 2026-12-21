@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import NamedTuple, Protocol
 
+from mcp_asr_mt.audio import AudioClip
 from mcp_asr_mt.languages import LanguageCode
 
 
@@ -49,14 +50,20 @@ class Translator(Protocol):
 class Transcriber(Protocol):
     name: str
 
-    async def transcribe(self, audio: bytes, language: LanguageCode | None) -> Transcription:
-        """`audio` is the raw file content; `language=None` means detect it."""
+    async def transcribe(self, audio: AudioClip, language: LanguageCode) -> Transcription:
+        """The server detects the language first when the caller does not give it."""
         ...
 
 
-class LanguageDetector(Protocol):
+class TextLanguageDetector(Protocol):
     name: str
 
     async def detect_text(self, text: str, candidates: Sequence[LanguageCode]) -> Detection: ...
 
-    async def detect_audio(self, audio: bytes, candidates: Sequence[LanguageCode]) -> Detection: ...
+
+class AudioLanguageDetector(Protocol):
+    name: str
+
+    async def detect_audio(
+        self, audio: AudioClip, candidates: Sequence[LanguageCode]
+    ) -> Detection: ...

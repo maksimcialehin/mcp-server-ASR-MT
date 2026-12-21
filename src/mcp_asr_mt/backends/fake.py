@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from mcp_asr_mt.audio import AudioClip
 from mcp_asr_mt.backends.base import Detection, TermHint, Transcription
 from mcp_asr_mt.languages import LanguageCode
 
@@ -32,13 +33,15 @@ class FakeTranslator:
 
 
 class FakeTranscriber:
+    """Never decodes the audio, so tests need neither ffmpeg nor real audio."""
+
     name = "fake"
 
-    async def transcribe(self, audio: bytes, language: LanguageCode | None) -> Transcription:
-        return Transcription(f"fake transcript of {len(audio)} bytes", language or "en")
+    async def transcribe(self, audio: AudioClip, language: LanguageCode) -> Transcription:
+        return Transcription(f"fake transcript of {len(audio.data)} bytes", language)
 
 
-class FakeLanguageDetector:
+class FakeTextLanguageDetector:
     """Guesses by script and marker letters, so tests read naturally (Polish text → pl)."""
 
     name = "fake"
@@ -54,5 +57,9 @@ class FakeLanguageDetector:
                 return Detection(lang, 0.5)
         return Detection(candidates[0], 0.0)
 
-    async def detect_audio(self, audio: bytes, candidates: Sequence[LanguageCode]) -> Detection:
+
+class FakeAudioLanguageDetector:
+    name = "fake"
+
+    async def detect_audio(self, audio: AudioClip, candidates: Sequence[LanguageCode]) -> Detection:
         return Detection(candidates[0], 1.0)

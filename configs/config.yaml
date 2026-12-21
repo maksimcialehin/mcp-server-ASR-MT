@@ -18,26 +18,34 @@ llm:                          # OpenAI-compatible server for every `llm` backend
 translate:
   backend: fake               # fake | llm | nllb
   use_glossary: true          # give the backend approved translations of terms in the text
-  nllb:                       # NLLB-200 converted to CTranslate2
+  nllb:                       # NLLB-200 in CTranslate2 format: `mcp-asr-mt download nllb`
+    hf_model: facebook/nllb-200-distilled-600M
     model_dir: ../models/nllb-200-distilled-600M-ct2-int8
+    quantization: int8        # weights, at conversion
     device: cpu               # cpu | cuda
-    compute_type: int8
+    compute_type: int8        # computation, at inference
     beam_size: 4
+    n_threads: 4
 
 transcribe:
   backend: fake               # fake | whisper
-  whisper:                    # whisper.cpp model file
+  whisper:                    # whisper.cpp model file: `mcp-asr-mt download whisper`
     model_path: ../models/whisper/ggml-large-v3-turbo-q5_0.bin
-    use_gpu: true
+    use_gpu: true             # needs a CUDA build of pywhispercpp (README); else warns, uses CPU
     n_threads: 4
 
 detect_language:
-  backend: fake               # fake | ecapa | llm (text only)
+  text_backend: fake          # fake | llm
+  audio_backend: fake         # fake | ecapa
   languages: [en, pl, be]     # candidate set; restricting it is what makes Belarusian detectable
+  ecapa:                      # SpeechBrain VoxLingua107 ECAPA: `mcp-asr-mt download ecapa`
+    hf_model: speechbrain/lang-id-voxlingua107-ecapa
+    model_dir: ../models/lid/voxlingua107-ecapa
 
 glossary:
   path: ../data/glossary.yaml
 
 audio:
   max_bytes: 26214400         # 25 MiB per request
+  max_duration_s: 600         # after decoding
   allow_paths: true           # read audio by local path; set false when serving over HTTP

@@ -13,8 +13,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      # Core + dev only: tests run on fake backends, no models or GPU needed.
-      - run: uv sync --locked
+      # All extras so ty sees the model libraries (torch is the CPU build). No models are
+      # downloaded: tests/test_models.py skips itself, everything else runs on fakes.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: uv sync --locked --all-extras
       - run: uv run ruff check src tests
       - run: uv run ruff format --check src tests
       - run: uv run ty check

@@ -12,7 +12,7 @@ from mcp.server.mcpserver.exceptions import ResourceNotFoundError, ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from mcp_asr_mt.audio import AudioInputError, read_audio
+from mcp_asr_mt.audio import AudioClip, AudioInputError, read_audio
 from mcp_asr_mt.backends import BackendError, Backends, build_backends
 from mcp_asr_mt.config import Config
 from mcp_asr_mt.glossary import Glossary
@@ -58,6 +58,9 @@ def create_server(
     glossary = glossary if glossary is not None else Glossary.load(config.glossary.path)
     candidates = config.detect_language.languages
 
+    def clip(path: str | None, data_base64: str | None) -> AudioClip:
+        return AudioClip(read_audio(path, data_base64, config.audio), config.audio.max_duration_s)
+
     @asynccontextmanager
     async def lifespan(_server: MCPServer) -> AsyncGenerator[None]:
         try:
@@ -87,7 +90,7 @@ def create_server(
         source_detected = source_lang is None
         with _as_tool_errors():
             if source_lang is None:
-                source_lang = (await backends.detector.detect_text(text, candidates)).language
+                source_lang = (await backends.text_detector.detect_text(text, candidates)).language
             terms = []
             if source_lang == target_lang:
                 translated = text
@@ -117,15 +120,16 @@ def create_server(
             if text is not None:
                 if audio_path is not None or audio_base64 is not None:
                     raise AudioInputError("Pass either text or audio, not both.")
-                detection = await backends.detector.detect_text(text, candidates)
+                detector = backends.text_detector
+                detection = await detector.detect_text(text, candidates)
             else:
-                audio = read_audio(audio_path, audio_base64, config.audio)
-                detection = await backends.detector.detect_audio(audio, candidates)
+                detector = backends.audio_detector
+                detection = await detector.detect_audio(clip(audio_path, audio_base64), candidates)
         return LanguageDetectionResult(
             language=detection.language,
             confidence=detection.confidence,
             candidates=candidates,
-            backend=backends.detector.name,
+            backend=detector.name,
         )
 
     @server.tool(annotations=read_only)
@@ -138,10 +142,11 @@ def create_server(
     ) -> TranscriptionResult:
         """Transcribe speech from an audio file. Pass exactly one of audio_path, audio_base64."""
         with _as_tool_errors():
-            audio = read_audio(audio_path, audio_base64, config.audio)
+            audio = clip(audio_path, audio_base64)
             language_detected = language is None
             if language is None:
-                language = (await backends.detector.detect_audio(audio, candidates)).language
+                detection = await backends.audio_detector.detect_audio(audio, candidates)
+                language = detection.language
             transcription = await backends.transcriber.transcribe(audio, language)
         return TranscriptionResult(
             text=transcription.text,

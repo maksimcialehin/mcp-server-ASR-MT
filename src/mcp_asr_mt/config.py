@@ -52,20 +52,30 @@ class LLMSettings(_Section):
 
 
 class NLLBSettings(_Section):
-    """NLLB converted to CTranslate2."""
+    """NLLB converted to CTranslate2 (`mcp-asr-mt download nllb`)."""
 
+    hf_model: str = "facebook/nllb-200-distilled-600M"  # converted from this
     model_dir: ConfigPath = Path("../models/nllb-200-distilled-600M-ct2-int8")
+    quantization: str = "int8"  # weights stored at conversion
     device: Literal["cpu", "cuda"] = "cpu"
-    compute_type: str = "int8"
+    compute_type: str = "int8"  # computation at inference
     beam_size: int = Field(4, ge=1)
+    n_threads: int = Field(4, ge=1)
 
 
 class WhisperSettings(_Section):
-    """whisper.cpp model file."""
+    """whisper.cpp model file (`mcp-asr-mt download whisper`, from ggerganov/whisper.cpp)."""
 
     model_path: ConfigPath = Path("../models/whisper/ggml-large-v3-turbo-q5_0.bin")
-    use_gpu: bool = True
+    use_gpu: bool = True  # needs a CUDA build of pywhispercpp; otherwise warns and uses CPU
     n_threads: int = Field(4, ge=1)
+
+
+class EcapaSettings(_Section):
+    """SpeechBrain ECAPA language ID, VoxLingua107 (`mcp-asr-mt download ecapa`)."""
+
+    hf_model: str = "speechbrain/lang-id-voxlingua107-ecapa"
+    model_dir: ConfigPath = Path("../models/lid/voxlingua107-ecapa")
 
 
 class TranslateConfig(_Section):
@@ -81,11 +91,14 @@ class TranscribeConfig(_Section):
 
 
 class DetectLanguageConfig(_Section):
-    backend: Literal["fake", "ecapa", "llm"] = "fake"
+    # Text and speech need different models, so each has its own backend.
+    text_backend: Literal["fake", "llm"] = "fake"
+    audio_backend: Literal["fake", "ecapa"] = "fake"
     # Restricting the candidates is what made Belarusian detectable in voice-agent.
     languages: list[LanguageCode] = Field(
         default_factory=lambda: list(DEFAULT_CANDIDATES), min_length=1
     )
+    ecapa: EcapaSettings = Field(default_factory=dict)
 
 
 class GlossaryConfig(_Section):
@@ -94,6 +107,8 @@ class GlossaryConfig(_Section):
 
 class AudioConfig(_Section):
     max_bytes: int = Field(25 * 1024 * 1024, ge=1)
+    # Checked after decoding: a small compressed file can still hold hours of audio.
+    max_duration_s: float = Field(600, gt=0)
     # Lets tools read audio files by path. Fine for stdio (the client runs on this machine);
     # turn it off when serving over HTTP, so remote clients can only send audio inline.
     allow_paths: bool = True

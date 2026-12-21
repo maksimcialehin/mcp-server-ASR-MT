@@ -171,13 +171,6 @@ async def test_detector_rejects_a_code_outside_the_candidates():
         await LLMLanguageDetector(server.client()).detect_text("Привет", ["en", "pl", "be"])
 
 
-async def test_detector_does_not_take_audio():
-    detector = LLMLanguageDetector(FakeLLMServer().client())
-
-    with pytest.raises(BackendError, match="text only"):
-        await detector.detect_audio(b"RIFF", ["en"])
-
-
 async def test_aclose_is_idempotent():
     server = FakeLLMServer(reply("Cześć"))
     client = server.client()
@@ -189,13 +182,13 @@ async def test_aclose_is_idempotent():
 
 def test_factory_shares_one_client_between_llm_backends(config):
     config.translate.backend = "llm"
-    config.detect_language.backend = "llm"
+    config.detect_language.text_backend = "llm"
 
     backends = build_backends(config)
 
     assert isinstance(backends.translator, LLMTranslator)
-    assert isinstance(backends.detector, LLMLanguageDetector)
-    assert backends.translator.client is backends.detector.client
+    assert isinstance(backends.text_detector, LLMLanguageDetector)
+    assert backends.translator.client is backends.text_detector.client
 
 
 async def test_translate_tool_end_to_end_with_llm_backends(config, glossary):
@@ -205,7 +198,7 @@ async def test_translate_tool_end_to_end_with_llm_backends(config, glossary):
     client = server.client()
     backends = build_backends(config)
     backends.translator = LLMTranslator(client)
-    backends.detector = LLMLanguageDetector(client)
+    backends.text_detector = LLMLanguageDetector(client)
 
     async with Client(create_server(config, backends=backends, glossary=glossary)) as mcp:
         result = await mcp.call_tool(

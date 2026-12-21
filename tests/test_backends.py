@@ -1,7 +1,10 @@
 import pytest
 
 from mcp_asr_mt.backends import build_backends
-from mcp_asr_mt.backends.fake import FakeLanguageDetector
+from mcp_asr_mt.backends.ecapa import EcapaLanguageDetector
+from mcp_asr_mt.backends.fake import FakeTextLanguageDetector
+from mcp_asr_mt.backends.nllb import NLLBTranslator
+from mcp_asr_mt.backends.whisper import WhisperTranscriber
 from mcp_asr_mt.config import Config
 
 pytestmark = pytest.mark.anyio
@@ -19,7 +22,7 @@ pytestmark = pytest.mark.anyio
     ],
 )
 async def test_fake_detector(text, candidates, expected):
-    detection = await FakeLanguageDetector().detect_text(text, candidates)
+    detection = await FakeTextLanguageDetector().detect_text(text, candidates)
 
     assert detection.language == expected
 
@@ -30,8 +33,18 @@ def test_factory_builds_fake_backends():
     assert {b.name for b in vars(backends).values()} == {"fake"}
 
 
-def test_factory_names_unimplemented_backend():
-    config = Config.model_validate({"translate": {"backend": "nllb"}})
+def test_factory_builds_local_backends_without_loading_models(tmp_path):
+    # Model paths that do not exist: building must not touch them.
+    config = Config.model_validate(
+        {
+            "translate": {"backend": "nllb", "nllb": {"model_dir": str(tmp_path / "x")}},
+            "transcribe": {"backend": "whisper"},
+            "detect_language": {"audio_backend": "ecapa"},
+        }
+    )
 
-    with pytest.raises(ValueError, match=r"translate: backend 'nllb' is not implemented yet"):
-        build_backends(config)
+    backends = build_backends(config)
+
+    assert isinstance(backends.translator, NLLBTranslator)
+    assert isinstance(backends.transcriber, WhisperTranscriber)
+    assert isinstance(backends.audio_detector, EcapaLanguageDetector)

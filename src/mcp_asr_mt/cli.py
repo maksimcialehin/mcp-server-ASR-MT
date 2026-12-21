@@ -25,6 +25,15 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("config", help="validate the config and print it with resolved paths")
     commands.add_parser("serve", help="run the MCP server on the transport set in the config")
+    download = commands.add_parser(
+        "download", help="fetch / convert the models local backends need (paths from the config)"
+    )
+    download.add_argument(
+        "models",
+        nargs="*",
+        choices=["whisper", "ecapa", "nllb"],
+        help="default: the models the config's backends use",
+    )
     args = parser.parse_args(argv)
 
     config = load_config(args.config)
@@ -43,6 +52,16 @@ def main(argv: list[str] | None = None) -> int:
             server.run("stdio")
         else:
             server.run("streamable-http", host=config.server.host, port=config.server.port)
+    elif args.command == "download":
+        from mcp_asr_mt.download import DownloadError, download, models_in_use
+
+        names = args.models or models_in_use(config)
+        if not names:
+            parser.exit(message="The config uses no local backends; name the models to download.\n")
+        try:
+            download(config, names)
+        except DownloadError as e:
+            parser.exit(1, f"error: {e}\n")
     return 0
 
 

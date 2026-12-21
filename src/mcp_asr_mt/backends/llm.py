@@ -197,11 +197,5 @@ class LLMLanguageDetector:
                     return Detection(code, None)
         raise BackendError(f"The LLM did not answer with a language code: {reply[:100]!r}")
 
-    async def detect_audio(self, audio: bytes, candidates: Sequence[LanguageCode]) -> Detection:
-        raise BackendError(
-            "The llm language detector reads text only. For audio, pass the language "
-            "explicitly or configure the ecapa detector."
-        )
-
     async def aclose(self) -> None:
         await self.client.aclose()

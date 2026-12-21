@@ -15,8 +15,8 @@ MCP client ──MCP──► mcp-server-ASR-MT
  voice-agent)                                   └──► llama-server
 ```
 
-> Status: **stage 2: translation and text language ID through a local LLM** (llama-server).
-> Transcription and audio language ID still run on `fake` backends; local models come in stage 3.
+> Status: **stage 3: local models.** Every tool has a real backend: NLLB-200 (CTranslate2) or a
+> local LLM for translation, whisper.cpp for transcription, ECAPA for spoken language ID.
 
 ## Tools and resources
 
@@ -24,7 +24,7 @@ MCP client ──MCP──► mcp-server-ASR-MT
 |---|---|---|
 | `translate` | `text`, `target_lang`, optional `source_lang` (detected if omitted) | text, languages, whether the source was detected, glossary terms applied |
 | `detect_language` | `text`, or audio (`audio_path` / `audio_base64`) | language, confidence (if the backend gives one), candidate set |
-| `transcribe` | audio (`audio_path` / `audio_base64`), optional `language` | text, language |
+| `transcribe` | audio (`audio_path` / `audio_base64`), optional `language` (detected if omitted) | text, language |
 | `glossary_lookup` | `term` in any language, optional `target_lang` | approved translations |
 | `glossary://{term}` *(resource)* | term in any language | the same entries as JSON |
 
@@ -34,12 +34,14 @@ down) as tool errors the model can read, not as crashes.
 
 Audio arrives either as a local path (fine over stdio, where the client runs on the same
 machine) or inline as base64. Reading by path is limited to audio file types and a size limit,
-and can be turned off with `audio.allow_paths: false` for HTTP serving.
+and can be turned off with `audio.allow_paths: false` for HTTP serving. Any format ffmpeg reads
+is accepted: it is decoded once per call to 16 kHz mono (language ID and transcription share
+it), and clips over `audio.max_duration_s` are refused.
 
 ## Quickstart
 
 ```bash
-uv sync
+uv sync                       # core: fake and llm backends
 uv run mcp-asr-mt config      # validate configs/config.yaml and print it with resolved paths
 uv run mcp-asr-mt serve       # run over stdio (normally the MCP client starts this)
 uv run pytest
@@ -73,7 +75,7 @@ llama-server -hf google/gemma-4-E4B-it-qat-q4_0-gguf --hf-file gemma-4-E4B_q4_0-
   --port 8081 --n-gpu-layers 99 --jinja --reasoning off --no-mmproj
 ```
 
-Then set `translate.backend: llm` (and `detect_language.backend: llm` for text) in the config.
+Then set `translate.backend: llm` (and `detect_language.text_backend: llm`) in the config.
 What the backend does:
 
 - **Glossary in the prompt.** Approved translations of terms found in the text go into the
@@ -90,11 +92,65 @@ MCP stdio; en ↔ pl and pl/be → en read well, glossary terms were applied, an
 right on en / pl / be samples. Into Belarusian the model makes grammar slips ("Які сталіца"
 instead of "Якая сталіца"); stage 4 measures this against NLLB.
 
+## Local models
+
+Each local backend is an optional extra and reads its model from the path in the config. The
+server never downloads: a missing model or extra is a tool error naming the command that fixes
+it, and the other tools keep working. Models load on their first call, not at startup.
+
+| Backend | Model | Extra | Get it | Size on disk |
+|---|---|---|---|---|
+| `translate: nllb` | [NLLB-200-distilled-600M](https://huggingface.co/facebook/nllb-200-distilled-600M), CTranslate2 int8, CPU | `nmt` (+ `convert` once) | `mcp-asr-mt download nllb` (2.5 GB download, converted) | 605 MB |
+| `transcribe: whisper` | whisper.cpp, `ggml-large-v3-turbo-q5_0` | `asr` | `mcp-asr-mt download whisper` | 574 MB |
+| `detect_language.audio_backend: ecapa` | [VoxLingua107 ECAPA](https://huggingface.co/speechbrain/lang-id-voxlingua107-ecapa), CPU | `lid` | `mcp-asr-mt download ecapa` | 85 MB |
+
+```bash
+uv sync --all-extras                  # torch comes from the CPU-only index (see pyproject.toml)
+uv run mcp-asr-mt download            # what the config's backends need, or name them: nllb whisper ecapa
+uv run pytest tests/test_models.py    # real-model tests; skipped when a model is missing
+```
+
+Notes on each:
+
+- **NLLB** is trained on single sentences, so the text is split into sentences (paragraphs are
+  kept) and translated as one batch. Tokenization is SentencePiece only, so inference needs no
+  torch; a test checks the tokens against transformers' `NllbTokenizer`. It cannot take glossary
+  terms. **License: CC-BY-NC-4.0** (weights), so non-commercial use only.
+- **ECAPA** language ID picks among `detect_language.languages` and renormalizes the
+  probabilities over them. Belarusian speech often scores higher as Russian; with the candidate
+  set `[en, pl, be]` it is recognized (in voice-agent: 97–100% of FLEURS clips, where Whisper's
+  own detection never chose Belarusian).
+- **Whisper on the GPU.** The PyPI pywhispercpp wheel is CPU-only; the server warns when
+  `use_gpu: true` meets it. For CUDA, rebuild it (and again after `uv sync`, which restores the
+  wheel):
+
+  ```bash
+  PATH=/usr/local/cuda/bin:$PATH CUDACXX=/usr/local/cuda/bin/nvcc GGML_CUDA=1 \
+  CMAKE_ARGS='-DCMAKE_INSTALL_RPATH=$ORIGIN -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON' \
+  uv pip install --reinstall --no-binary pywhispercpp --no-cache pywhispercpp==1.5.1
+  ```
+
+The whisper.cpp and ECAPA code is adapted from voice-agent (copied, not imported, so this repo
+stands alone).
+
+First live run over MCP stdio, 3 FLEURS clips per language, audio as base64,
+`transcribe` (ECAPA → Whisper) then `translate` (NLLB), laptop CPU:
+
+| | Language ID | Transcription | Translation (NLLB, CPU) |
+|---|---|---|---|
+| en → pl | 3/3 | near-exact | fluent; carries over ASR errors ("Japanese" for "Javanese") |
+| pl → en | 3/3 | near-exact (1 word wrong in 3 clips) | fluent |
+| be → en | 3/3 | many errors: Whisper is weak on Belarusian | garbled where the transcript is |
+
+Whisper large-v3-turbo on CPU: ~13 s per clip of 8–23 s; NLLB: 0.6–2.9 s per clip; ECAPA: well
+under a second. The weak link for Belarusian is ASR, which a fine-tuned Whisper would address.
+
 ## Configuration
 
 [`configs/config.yaml`](configs/config.yaml) is the single source of truth: each tool picks its
-backend there (`translate: fake | llm | nllb`, `transcribe: fake | whisper`,
-`detect_language: fake | ecapa | llm`); the `llm` section is shared by every `llm` backend.
+backend there (`translate: fake | llm | nllb`, `transcribe: fake | whisper`, and for
+`detect_language` a `text_backend: fake | llm` and an `audio_backend: fake | ecapa`); the `llm`
+section is shared by every `llm` backend.
 Relative paths resolve against the config file's
 directory, so the server works from any working directory. Use `-c` or `MCP_ASR_MT_CONFIG` to
 point at another file.
@@ -108,14 +164,22 @@ inflected forms ("rozpoznawania mowy") are not matched yet.
 ```
 src/mcp_asr_mt/
 ├── server.py       # MCPServer: tools, glossary resource, error mapping
-├── backends/       # interfaces (base.py), fake.py, llm.py (OpenAI-compatible API), factory.py
+├── backends/
+│   ├── base.py     # interfaces: Translator, Transcriber, text / audio language detectors
+│   ├── fake.py     # stubs
+│   ├── llm.py      # OpenAI-compatible chat API (llama-server)
+│   ├── local.py    # lazy loading + one call at a time in a worker thread
+│   ├── nllb.py, whisper.py, ecapa.py
+│   └── factory.py  # config → backends
 ├── schemas.py      # tool results, published as output schemas
 ├── glossary.py     # YAML glossary with lookup in any language
-├── audio.py        # audio input: path or base64, with limits
+├── audio.py        # audio input (path or base64, limits) and ffmpeg decoding to 16 kHz mono
 ├── languages.py    # supported languages and their codes per backend
+├── download.py     # fetch / convert models
 ├── config.py
-└── cli.py          # `mcp-asr-mt config | serve`
-tests/              # in-process MCP client tests, a fake LLM server, one stdio end-to-end test
+└── cli.py          # `mcp-asr-mt config | serve | download`
+tests/              # in-process MCP client tests, a fake LLM server, stdio end to end,
+                    # real-model tests (test_models.py, skipped without models)
 ```
 
 ## Roadmap
@@ -125,6 +189,7 @@ tests/              # in-process MCP client tests, a fake LLM server, one stdio 
       `glossary_lookup` + `glossary://{term}` resource; stdio end to end
 - [x] **2. `llm` backend:** translation and text language ID through llama-server, glossary
       terms in the prompt, retries, prompt-injection-safe prompt
-- [ ] **3. `local` backends:** NLLB-200-distilled-600M (CTranslate2 int8, CPU), whisper.cpp, ECAPA LID
+- [x] **3. `local` backends:** NLLB-200-distilled-600M (CTranslate2 int8, CPU), whisper.cpp,
+      ECAPA LID, ffmpeg decoding, `download` command
 - [ ] **4. Evaluation:** LLM vs NLLB: chrF / COMET on FLEURS (en / pl / be), latency, memory
 - [ ] **5. Packaging:** streamable HTTP, Docker, docker-compose, demo

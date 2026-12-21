@@ -1,0 +1,36 @@
+# mcp-server-ASR-MT configuration.
+# Relative paths resolve against this file's directory (configs/).
+
+server:
+  name: asr-mt
+  transport: stdio            # stdio | streamable-http
+  host: 127.0.0.1             # streamable-http only
+  port: 8765
+
+translate:
+  backend: fake               # fake | llm | nllb
+  llm:                        # OpenAI-compatible server, e.g. llama-server
+    base_url: http://127.0.0.1:8080/v1
+    model: local
+    temperature: 0.0
+    timeout_s: 60
+    max_retries: 2
+  nllb:                       # NLLB-200 converted to CTranslate2
+    model_dir: ../models/nllb-200-distilled-600M-ct2-int8
+    device: cpu               # cpu | cuda
+    compute_type: int8
+    beam_size: 4
+
+transcribe:
+  backend: fake               # fake | whisper
+  whisper:                    # whisper.cpp model file
+    model_path: ../models/whisper/ggml-large-v3-turbo-q5_0.bin
+    use_gpu: true
+    n_threads: 4
+
+detect_language:
+  backend: fake               # fake | ecapa | llm
+  languages: [en, pl, be]     # candidate set; restricting it is what makes Belarusian detectable
+
+glossary:
+  path: ../data/glossary.yaml

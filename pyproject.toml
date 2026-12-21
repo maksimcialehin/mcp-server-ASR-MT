@@ -1,0 +1,52 @@
+[project]
+name = "mcp-server-asr-mt"
+version = "0.1.0"
+description = "MCP server with speech and translation tools (ASR, language ID, MT) over swappable backends: fake, local models, or HTTP services"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.29.0",
+    "mcp>=2.4.0",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.5",
+]
+
+[project.scripts]
+mcp-asr-mt = "mcp_asr_mt.cli:main"
+
+[project.optional-dependencies]
+nmt = [
+    "ctranslate2>=4.9.4",
+    "sentencepiece>=0.2.3",
+]
+asr = [
+    "pywhispercpp>=1.5.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.8,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "SIM", "RUF"]
+# Comments, docs and test data are partly in Russian / Polish / Belarusian.
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.uv.build-backend]
+module-name = "mcp_asr_mt"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
+]

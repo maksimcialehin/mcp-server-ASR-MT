@@ -1,0 +1,36 @@
+"""Command line entry point: `mcp-asr-mt`."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import yaml
+
+from mcp_asr_mt.config import CONFIG_ENV, load_config
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="mcp-asr-mt", description="MCP server with ASR, language ID and MT tools."
+    )
+    parser.add_argument(
+        "-c",
+        "--config",
+        type=Path,
+        default=None,
+        help=f"config file (default: ${CONFIG_ENV} or configs/config.yaml)",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("config", help="validate the config and print it with resolved paths")
+    args = parser.parse_args(argv)
+
+    config = load_config(args.config)
+    if args.command == "config":
+        dumped = config.model_dump(mode="json")
+        print(yaml.safe_dump(dumped, sort_keys=False, allow_unicode=True), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

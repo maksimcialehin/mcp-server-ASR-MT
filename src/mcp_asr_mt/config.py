@@ -1,0 +1,109 @@
+"""Server configuration: which backend each tool uses, and its settings.
+
+The YAML file is the single source of truth. Relative paths in it are resolved against the
+file's own directory, because MCP clients start the server from any working directory.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Annotated, Literal
+
+import yaml
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationInfo
+
+DEFAULT_CONFIG = Path("configs/config.yaml")
+CONFIG_ENV = "MCP_ASR_MT_CONFIG"
+
+
+def _resolve_path(value: Path, info: ValidationInfo) -> Path:
+    value = value.expanduser()
+    base_dir = (info.context or {}).get("base_dir")
+    if base_dir is None or value.is_absolute():
+        return value
+    return (base_dir / value).resolve()
+
+
+ConfigPath = Annotated[Path, AfterValidator(_resolve_path)]
+
+
+class _Section(BaseModel):
+    # validate_default: defaults go through the same validators, so default paths resolve too.
+    model_config = ConfigDict(extra="forbid", validate_default=True)
+
+
+class LLMSettings(_Section):
+    """OpenAI-compatible server, e.g. llama-server."""
+
+    base_url: str = "http://127.0.0.1:8080/v1"
+    model: str = "local"
+    api_key: str = "not-needed"
+    temperature: float = 0.0
+    timeout_s: float = Field(60.0, gt=0)
+    max_retries: int = Field(2, ge=0)
+
+
+class NLLBSettings(_Section):
+    """NLLB converted to CTranslate2."""
+
+    model_dir: ConfigPath = Path("../models/nllb-200-distilled-600M-ct2-int8")
+    device: Literal["cpu", "cuda"] = "cpu"
+    compute_type: str = "int8"
+    beam_size: int = Field(4, ge=1)
+
+
+class WhisperSettings(_Section):
+    """whisper.cpp model file."""
+
+    model_path: ConfigPath = Path("../models/whisper/ggml-large-v3-turbo-q5_0.bin")
+    use_gpu: bool = True
+    n_threads: int = Field(4, ge=1)
+
+
+class TranslateConfig(_Section):
+    backend: Literal["fake", "llm", "nllb"] = "fake"
+    llm: LLMSettings = Field(default_factory=dict)
+    nllb: NLLBSettings = Field(default_factory=dict)
+
+
+class TranscribeConfig(_Section):
+    backend: Literal["fake", "whisper"] = "fake"
+    whisper: WhisperSettings = Field(default_factory=dict)
+
+
+class DetectLanguageConfig(_Section):
+    backend: Literal["fake", "ecapa", "llm"] = "fake"
+    # Restricting the candidates is what made Belarusian detectable in voice-agent.
+    languages: list[str] = Field(default_factory=lambda: ["en", "pl", "be"], min_length=1)
+
+
+class GlossaryConfig(_Section):
+    path: ConfigPath = Path("../data/glossary.yaml")
+
+
+class ServerConfig(_Section):
+    name: str = "asr-mt"
+    transport: Literal["stdio", "streamable-http"] = "stdio"
+    host: str = "127.0.0.1"
+    port: int = Field(8765, ge=1, le=65535)
+
+
+class Config(_Section):
+    server: ServerConfig = Field(default_factory=dict)
+    translate: TranslateConfig = Field(default_factory=dict)
+    transcribe: TranscribeConfig = Field(default_factory=dict)
+    detect_language: DetectLanguageConfig = Field(default_factory=dict)
+    glossary: GlossaryConfig = Field(default_factory=dict)
+
+
+def default_config_path() -> Path:
+    return Path(os.environ.get(CONFIG_ENV, DEFAULT_CONFIG))
+
+
+def load_config(path: str | Path | None = None) -> Config:
+    """Read and validate a config file; relative paths resolve against its directory."""
+    path = Path(path) if path is not None else default_config_path()
+    path = path.expanduser().resolve()
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return Config.model_validate(data, context={"base_dir": path.parent})

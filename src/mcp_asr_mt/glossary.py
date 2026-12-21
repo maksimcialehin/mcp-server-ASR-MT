@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, ConfigDict
 
+from mcp_asr_mt.backends.base import TermHint
 from mcp_asr_mt.languages import LanguageCode
 from mcp_asr_mt.schemas import GlossaryEntry
 
@@ -40,6 +42,30 @@ class Glossary:
             return cls([])
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         return cls(_GlossaryFile.model_validate(data).entries)
+
+    def find_in_text(
+        self, text: str, source_lang: LanguageCode, target_lang: LanguageCode
+    ) -> list[TermHint]:
+        """Approved `target_lang` translations of the terms that occur in `text`.
+
+        Matches whole words, ignoring case and spacing. Inflected forms ("rozpoznawania mowy")
+        are not matched yet.
+        """
+        haystack = _normalize(text)
+        hints = []
+        for entry in self.entries:
+            target = entry.term if entry.lang == target_lang else None
+            target = target or next(iter(entry.translations.get(target_lang, [])), None)
+            if target is None:
+                continue
+            spellings = list(entry.translations.get(source_lang, []))
+            if entry.lang == source_lang:
+                spellings.insert(0, entry.term)
+            for spelling in spellings:
+                if re.search(rf"(?<!\w){re.escape(_normalize(spelling))}(?!\w)", haystack):
+                    hints.append(TermHint(spelling, target))
+                    break
+        return hints
 
     def lookup(self, query: str, target_lang: LanguageCode | None = None) -> list[GlossaryEntry]:
         """Entries whose term or any translation equals `query` (case and spaces ignored)."""

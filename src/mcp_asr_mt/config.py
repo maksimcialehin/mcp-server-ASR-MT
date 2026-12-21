@@ -17,6 +17,7 @@ from mcp_asr_mt.languages import LanguageCode
 
 DEFAULT_CONFIG = Path("configs/config.yaml")
 CONFIG_ENV = "MCP_ASR_MT_CONFIG"
+DEFAULT_CANDIDATES: tuple[LanguageCode, ...] = ("en", "pl", "be")
 
 
 def _resolve_path(value: Path, info: ValidationInfo) -> Path:
@@ -36,13 +37,17 @@ class _Section(BaseModel):
 
 
 class LLMSettings(_Section):
-    """OpenAI-compatible server, e.g. llama-server."""
+    """OpenAI-compatible server (e.g. llama-server), shared by every tool whose backend is `llm`."""
 
-    base_url: str = "http://127.0.0.1:8080/v1"
+    # 8081, as in voice-agent's llama_server.sh: 8080 is often taken by web UIs.
+    base_url: str = "http://127.0.0.1:8081/v1"
     model: str = "local"
     api_key: str = "not-needed"
     temperature: float = 0.0
+    # A reply that hits this limit is treated as a failure: small models sometimes loop.
+    max_tokens: int = Field(2048, ge=1)
     timeout_s: float = Field(60.0, gt=0)
+    # Retries cover connection errors and 5xx (llama-server answers 503 while loading a model).
     max_retries: int = Field(2, ge=0)
 
 
@@ -65,7 +70,8 @@ class WhisperSettings(_Section):
 
 class TranslateConfig(_Section):
     backend: Literal["fake", "llm", "nllb"] = "fake"
-    llm: LLMSettings = Field(default_factory=dict)
+    # Pass approved glossary terms found in the text to backends that can use them (llm).
+    use_glossary: bool = True
     nllb: NLLBSettings = Field(default_factory=dict)
 
 
@@ -77,7 +83,9 @@ class TranscribeConfig(_Section):
 class DetectLanguageConfig(_Section):
     backend: Literal["fake", "ecapa", "llm"] = "fake"
     # Restricting the candidates is what made Belarusian detectable in voice-agent.
-    languages: list[LanguageCode] = Field(default_factory=lambda: ["en", "pl", "be"], min_length=1)
+    languages: list[LanguageCode] = Field(
+        default_factory=lambda: list(DEFAULT_CANDIDATES), min_length=1
+    )
 
 
 class GlossaryConfig(_Section):
@@ -100,6 +108,7 @@ class ServerConfig(_Section):
 
 class Config(_Section):
     server: ServerConfig = Field(default_factory=dict)
+    llm: LLMSettings = Field(default_factory=dict)
     translate: TranslateConfig = Field(default_factory=dict)
     transcribe: TranscribeConfig = Field(default_factory=dict)
     detect_language: DetectLanguageConfig = Field(default_factory=dict)

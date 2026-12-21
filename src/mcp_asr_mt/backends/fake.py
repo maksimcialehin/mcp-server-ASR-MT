@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from mcp_asr_mt.backends.base import Detection, Transcription
+from mcp_asr_mt.backends.base import Detection, TermHint, Transcription
 from mcp_asr_mt.languages import LanguageCode
 
 # Letters that set a language apart, checked in order: Ukrainian before Belarusian,
@@ -19,9 +19,14 @@ _MARKERS: dict[LanguageCode, str] = {
 
 class FakeTranslator:
     name = "fake"
+    uses_glossary = False
 
     async def translate(
-        self, text: str, source_lang: LanguageCode, target_lang: LanguageCode
+        self,
+        text: str,
+        source_lang: LanguageCode,
+        target_lang: LanguageCode,
+        terms: Sequence[TermHint] = (),
     ) -> str:
         return f"[{source_lang}→{target_lang}] {text}"
 

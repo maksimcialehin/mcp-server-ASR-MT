@@ -12,12 +12,15 @@ class TranslationResult(BaseModel):
     source_lang: LanguageCode
     target_lang: LanguageCode
     source_detected: bool = Field(description="True if source_lang was detected, not given")
+    glossary_terms: list[str] = Field(
+        description="Terms in the text whose approved translations the backend was given"
+    )
     backend: str
 
 
 class LanguageDetectionResult(BaseModel):
     language: LanguageCode
-    confidence: float = Field(ge=0, le=1)
+    confidence: float | None = Field(ge=0, le=1, description="None if the backend gives no score")
     candidates: list[LanguageCode] = Field(description="Languages the detector chose from")
     backend: str
 

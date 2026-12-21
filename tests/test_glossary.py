@@ -1,3 +1,4 @@
+from mcp_asr_mt.backends import TermHint
 from mcp_asr_mt.glossary import Glossary
 from tests.conftest import REPO_ROOT
 
@@ -36,3 +37,31 @@ def test_repo_glossary_loads():
     glossary = Glossary.load(REPO_ROOT / "data" / "glossary.yaml")
 
     assert glossary.lookup("tłumaczenie maszynowe")[0].term == "machine translation"
+
+
+def test_find_in_text_returns_target_translations(glossary):
+    hints = glossary.find_in_text("Our Speech  Recognition model works.", "en", "pl")
+
+    assert hints == [TermHint("speech recognition", "rozpoznawanie mowy")]
+
+
+def test_find_in_text_from_a_translation_back_to_the_term(glossary):
+    hints = glossary.find_in_text("Rozpoznawanie mowy działa.", "pl", "en")
+
+    assert hints == [TermHint("rozpoznawanie mowy", "speech recognition")]
+
+
+def test_find_in_text_matches_whole_words_only(glossary):
+    assert glossary.find_in_text("Datasets are big.", "en", "ru") == []
+    assert glossary.find_in_text("A dataset is big.", "en", "ru") == [
+        TermHint("dataset", "набор данных")
+    ]
+
+
+def test_find_in_text_skips_terms_without_a_target_translation(glossary):
+    assert glossary.find_in_text("A dataset is big.", "en", "be") == []
+
+
+def test_find_in_text_only_matches_the_source_language(glossary):
+    # "dataset" is an English term; in Polish text it is not looked for.
+    assert glossary.find_in_text("Mamy dataset.", "pl", "ru") == []

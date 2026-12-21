@@ -17,7 +17,7 @@ class BackendError(Exception):
 
 class Detection(NamedTuple):
     language: LanguageCode
-    confidence: float
+    confidence: float | None  # None: the backend gives no score
 
 
 class Transcription(NamedTuple):
@@ -25,11 +25,24 @@ class Transcription(NamedTuple):
     language: LanguageCode
 
 
+class TermHint(NamedTuple):
+    """An approved translation of a term that occurs in the text being translated."""
+
+    source: str
+    target: str
+
+
 class Translator(Protocol):
     name: str
+    # Whether `terms` affect the output. The server passes and reports them only if so.
+    uses_glossary: bool
 
     async def translate(
-        self, text: str, source_lang: LanguageCode, target_lang: LanguageCode
+        self,
+        text: str,
+        source_lang: LanguageCode,
+        target_lang: LanguageCode,
+        terms: Sequence[TermHint] = (),
     ) -> str: ...
 
 

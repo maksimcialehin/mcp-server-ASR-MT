@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from pathlib import Path
 
 import yaml
@@ -34,6 +35,8 @@ def main(argv: list[str] | None = None) -> int:
         # Imported here so `config` stays fast and works without the server's dependencies.
         from mcp_asr_mt.server import create_server
 
+        # httpx logs every LLM request at INFO; keep the client's server log readable.
+        logging.getLogger("httpx").setLevel(logging.WARNING)
         server = create_server(config)
         if config.server.transport == "stdio":
             # stdout is the protocol channel from here on: nothing else may print to it.

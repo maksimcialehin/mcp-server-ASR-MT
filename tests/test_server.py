@@ -1,13 +1,48 @@
 import base64
+from collections.abc import Sequence
 
 import pytest
 from mcp import Client
 from mcp.shared.exceptions import MCPError
+from mcp.types import CallToolResult, TextContent
 
-from mcp_asr_mt.backends import BackendError, build_backends
+from mcp_asr_mt.backends import BackendError, TermHint, build_backends
+from mcp_asr_mt.languages import LanguageCode
 from mcp_asr_mt.server import create_server
 
 pytestmark = pytest.mark.anyio
+
+
+class RecordingTranslator:
+    """Uses the glossary and remembers the terms it was given."""
+
+    name = "recording"
+    uses_glossary = True
+
+    def __init__(self) -> None:
+        self.terms: list[TermHint] = []
+
+    async def translate(
+        self,
+        text: str,
+        source_lang: LanguageCode,
+        target_lang: LanguageCode,
+        terms: Sequence[TermHint] = (),
+    ) -> str:
+        self.terms = list(terms)
+        return text.upper()
+
+
+class DownTranslator(RecordingTranslator):
+    async def translate(self, text, source_lang, target_lang, terms=()) -> str:
+        raise BackendError("Translation server is not reachable; try again later.")
+
+
+def error_text(result: CallToolResult) -> str:
+    assert result.is_error
+    [block] = result.content
+    assert isinstance(block, TextContent)
+    return block.text
 
 
 @pytest.fixture
@@ -44,6 +79,7 @@ async def test_translate_with_given_source(client):
         "source_lang": "en",
         "target_lang": "be",
         "source_detected": False,
+        "glossary_terms": [],
         "backend": "fake",
     }
 
@@ -81,12 +117,6 @@ async def test_translate_rejects_bad_arguments(client, arguments):
 
 
 async def test_backend_error_reaches_the_model(config, glossary):
-    class DownTranslator:
-        name = "down"
-
-        async def translate(self, text, source_lang, target_lang):
-            raise BackendError("Translation server is not reachable; try again later.")
-
     backends = build_backends(config)
     backends.translator = DownTranslator()
 
@@ -95,8 +125,52 @@ async def test_backend_error_reaches_the_model(config, glossary):
             "translate", {"text": "Hello", "source_lang": "en", "target_lang": "pl"}
         )
 
-    assert result.is_error
-    assert "not reachable" in result.content[0].text
+    assert "not reachable" in error_text(result)
+
+
+async def call_with_translator(config, glossary, translator, arguments):
+    backends = build_backends(config)
+    backends.translator = translator
+    async with Client(create_server(config, backends=backends, glossary=glossary)) as client:
+        return await client.call_tool("translate", arguments)
+
+
+async def test_glossary_terms_go_to_the_translator(config, glossary):
+    translator = RecordingTranslator()
+
+    result = await call_with_translator(
+        config,
+        glossary,
+        translator,
+        {"text": "Speech recognition works.", "source_lang": "en", "target_lang": "be"},
+    )
+
+    assert translator.terms == [TermHint("speech recognition", "распазнаванне маўлення")]
+    assert result.structured_content["glossary_terms"] == ["speech recognition"]
+
+
+async def test_glossary_can_be_turned_off(config, glossary):
+    config.translate.use_glossary = False
+    translator = RecordingTranslator()
+
+    result = await call_with_translator(
+        config,
+        glossary,
+        translator,
+        {"text": "Speech recognition works.", "source_lang": "en", "target_lang": "be"},
+    )
+
+    assert translator.terms == []
+    assert result.structured_content["glossary_terms"] == []
+
+
+async def test_backend_without_glossary_support_reports_no_terms(client):
+    result = await client.call_tool(
+        "translate",
+        {"text": "Speech recognition works.", "source_lang": "en", "target_lang": "be"},
+    )
+
+    assert result.structured_content["glossary_terms"] == []
 
 
 async def test_detect_language_of_text(client):
@@ -118,8 +192,7 @@ async def test_detect_language_rejects_text_and_audio_together(client, wav_file)
         "detect_language", {"text": "Hello", "audio_path": str(wav_file)}
     )
 
-    assert result.is_error
-    assert "not both" in result.content[0].text
+    assert "not both" in error_text(result)
 
 
 async def test_transcribe_from_path(client, wav_file):
@@ -145,8 +218,7 @@ async def test_transcribe_from_base64_detects_language(client):
 async def test_transcribe_reports_bad_audio_to_the_model(client, tmp_path):
     result = await client.call_tool("transcribe", {"audio_path": str(tmp_path / "missing.wav")})
 
-    assert result.is_error
-    assert "not found" in result.content[0].text
+    assert "not found" in error_text(result)
 
 
 async def test_glossary_lookup_tool(client):

@@ -7,14 +7,17 @@ server:
   host: 127.0.0.1             # streamable-http only
   port: 8765
 
+llm:                          # OpenAI-compatible server for every `llm` backend, e.g. llama-server
+  base_url: http://127.0.0.1:8081/v1   # voice-agent's scripts/llama_server.sh uses 8081
+  model: local
+  temperature: 0.0
+  max_tokens: 2048            # a reply cut off here is an error (small models sometimes loop)
+  timeout_s: 60
+  max_retries: 2              # on connection errors and 5xx
+
 translate:
   backend: fake               # fake | llm | nllb
-  llm:                        # OpenAI-compatible server, e.g. llama-server
-    base_url: http://127.0.0.1:8080/v1
-    model: local
-    temperature: 0.0
-    timeout_s: 60
-    max_retries: 2
+  use_glossary: true          # give the backend approved translations of terms in the text
   nllb:                       # NLLB-200 converted to CTranslate2
     model_dir: ../models/nllb-200-distilled-600M-ct2-int8
     device: cpu               # cpu | cuda
@@ -29,7 +32,7 @@ transcribe:
     n_threads: 4
 
 detect_language:
-  backend: fake               # fake | ecapa | llm
+  backend: fake               # fake | ecapa | llm (text only)
   languages: [en, pl, be]     # candidate set; restricting it is what makes Belarusian detectable
 
 glossary:

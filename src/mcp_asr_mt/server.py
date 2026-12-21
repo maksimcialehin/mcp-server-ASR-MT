@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Generator
+from contextlib import asynccontextmanager, contextmanager
 from importlib.metadata import version
 from typing import Annotated
 
@@ -29,7 +29,8 @@ MAX_TEXT_CHARS = 5000
 INSTRUCTIONS = """\
 Speech and translation tools, focused on English, Polish and Belarusian \
 (Russian, Ukrainian and German are accepted too).
-- translate: translate text; omit source_lang to detect it.
+- translate: translate text; omit source_lang to detect it. Approved glossary terms found \
+in the text are applied automatically when the backend supports it (see glossary_terms).
 - detect_language: language of a text or an audio file.
 - transcribe: speech to text.
 - glossary_lookup (or the glossary://{term} resource): approved translations of domain terms. \
@@ -42,7 +43,7 @@ AudioBase64 = Annotated[str | None, Field(description="Audio file content, base6
 
 
 @contextmanager
-def _as_tool_errors() -> Iterator[None]:
+def _as_tool_errors() -> Generator[None]:
     """Expected failures become tool errors the model can read and act on."""
     try:
         yield
@@ -57,11 +58,19 @@ def create_server(
     glossary = glossary if glossary is not None else Glossary.load(config.glossary.path)
     candidates = config.detect_language.languages
 
+    @asynccontextmanager
+    async def lifespan(_server: MCPServer) -> AsyncGenerator[None]:
+        try:
+            yield
+        finally:
+            await backends.aclose()
+
     server = MCPServer(
         config.server.name,
         title="Speech & translation tools",
         instructions=INSTRUCTIONS,
         version=version("mcp-server-asr-mt"),
+        lifespan=lifespan,
     )
     # Every tool only reads; none reaches beyond the configured backends.
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -79,15 +88,21 @@ def create_server(
         with _as_tool_errors():
             if source_lang is None:
                 source_lang = (await backends.detector.detect_text(text, candidates)).language
+            terms = []
             if source_lang == target_lang:
                 translated = text
             else:
-                translated = await backends.translator.translate(text, source_lang, target_lang)
+                if config.translate.use_glossary and backends.translator.uses_glossary:
+                    terms = glossary.find_in_text(text, source_lang, target_lang)
+                translated = await backends.translator.translate(
+                    text, source_lang, target_lang, terms
+                )
         return TranslationResult(
             text=translated,
             source_lang=source_lang,
             target_lang=target_lang,
             source_detected=source_detected,
+            glossary_terms=[term.source for term in terms],
             backend=backends.translator.name,
         )
 

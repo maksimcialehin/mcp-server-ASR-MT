@@ -7,6 +7,7 @@ repeated sentences on real speech).
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -34,15 +35,23 @@ class WhisperTranscriber:
 
     def __init__(self, settings: WhisperSettings):
         self.settings = settings
-        self._model = LocalModel(self._load)
+        # One per model file, each loaded on the first call in its language.
+        self._models: dict[Path, LocalModel[Any]] = {}
 
     async def transcribe(self, audio: AudioClip, language: LanguageCode) -> Transcription:
+        model_path = self.settings.model_for(language).model_path
         samples = pad(await audio.samples())
-        text = await self._model.run(lambda model: transcribe_samples(model, samples, language))
-        return Transcription(text, language)
+        text = await self._local_model(model_path).run(
+            lambda model: transcribe_samples(model, samples, language)
+        )
+        return Transcription(text, language, model_path.name)
 
-    def _load(self) -> Any:
-        model_path = self.settings.model_path
+    def _local_model(self, model_path: Path) -> LocalModel[Any]:
+        if model_path not in self._models:
+            self._models[model_path] = LocalModel(lambda: self._load(model_path))
+        return self._models[model_path]
+
+    def _load(self, model_path: Path) -> Any:
         if not model_path.is_file():
             raise BackendError(
                 f"Whisper model not found: {model_path}. "

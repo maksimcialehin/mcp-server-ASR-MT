@@ -24,6 +24,7 @@ class Detection(NamedTuple):
 class Transcription(NamedTuple):
     text: str
     language: LanguageCode
+    model: str | None = None  # which model, when the backend picks one per language
 
 
 class TermHint(NamedTuple):

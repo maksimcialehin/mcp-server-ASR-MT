@@ -1,12 +1,16 @@
 """Local backends without their models: loading, errors and the glue around the model calls."""
 
 import anyio
+import huggingface_hub
 import numpy as np
 import pytest
+from huggingface_hub.errors import EntryNotFoundError
 from mcp import Client
 from mcp.types import TextContent
 
+from mcp_asr_mt.audio import AudioClip
 from mcp_asr_mt.backends import BackendError, build_backends
+from mcp_asr_mt.backends import whisper as whisper_backend
 from mcp_asr_mt.backends.ecapa import EcapaLanguageDetector, pick_language
 from mcp_asr_mt.backends.local import LocalModel
 from mcp_asr_mt.backends.nllb import (
@@ -18,6 +22,7 @@ from mcp_asr_mt.backends.nllb import (
 )
 from mcp_asr_mt.backends.whisper import MIN_SAMPLES, WhisperTranscriber, pad, transcribe_samples
 from mcp_asr_mt.config import Config, EcapaSettings, NLLBSettings, WhisperSettings
+from mcp_asr_mt.download import DownloadError, download_whisper
 from mcp_asr_mt.server import create_server
 
 pytestmark = pytest.mark.anyio
@@ -83,7 +88,7 @@ async def test_failed_load_is_retried_on_the_next_call():
         ),
         (
             WhisperTranscriber(WhisperSettings(model_path="/nonexistent/ggml.bin")),
-            lambda b: b._model.run(lambda m: m),
+            lambda b: b.transcribe(samples_clip(1.0), "en"),
             "download whisper",
         ),
         (
@@ -163,6 +168,83 @@ def test_translate_batch_token_format():
 
 def test_translate_batch_of_nothing():
     assert translate_batch(_Model(FakeCT2(), FakeSpm()), [], "eng_Latn", "pol_Latn", 4) == []
+
+
+def samples_clip(seconds: float) -> AudioClip:
+    clip = AudioClip(b"")
+    clip._samples = np.zeros(int(seconds * 16_000), dtype=np.float32)
+    return clip
+
+
+async def test_whisper_picks_the_model_by_language(monkeypatch, tmp_path):
+    settings = WhisperSettings.model_validate(
+        {
+            "model_path": str(tmp_path / "ggml-turbo.bin"),
+            "language_models": {"be": {"model_path": str(tmp_path / "ggml-small-be.bin")}},
+        }
+    )
+    transcriber = WhisperTranscriber(settings)
+    loaded = []
+
+    def fake_load(path):
+        loaded.append(path.name)
+        return path.name
+
+    monkeypatch.setattr(transcriber, "_load", fake_load)
+    monkeypatch.setattr(
+        whisper_backend,
+        "transcribe_samples",
+        lambda model, samples, language: f"{model}/{language}",
+    )
+
+    results = [
+        await transcriber.transcribe(samples_clip(1.0), language) for language in ("be", "pl", "be")
+    ]
+
+    assert [r.text for r in results] == [
+        "ggml-small-be.bin/be",
+        "ggml-turbo.bin/pl",
+        "ggml-small-be.bin/be",
+    ]
+    assert [r.model for r in results] == [
+        "ggml-small-be.bin",
+        "ggml-turbo.bin",
+        "ggml-small-be.bin",
+    ]
+    assert loaded == ["ggml-small-be.bin", "ggml-turbo.bin"]  # each loaded once
+
+
+def test_download_whisper_fetches_every_model(monkeypatch, tmp_path):
+    settings = WhisperSettings.model_validate(
+        {
+            "model_path": str(tmp_path / "ggml-turbo.bin"),
+            "language_models": {
+                "be": {"model_path": str(tmp_path / "be" / "ggml-be.bin"), "hf_repo": "me/be"}
+            },
+        }
+    )
+    calls = []
+    monkeypatch.setattr(
+        huggingface_hub, "hf_hub_download", lambda repo, name, local_dir: calls.append((repo, name))
+    )
+
+    download_whisper(settings)
+
+    assert calls == [("ggerganov/whisper.cpp", "ggml-turbo.bin"), ("me/be", "ggml-be.bin")]
+
+
+def test_download_whisper_explains_a_missing_upload(monkeypatch, tmp_path):
+    settings = WhisperSettings.model_validate(
+        {"model_path": str(tmp_path / "ggml.bin"), "hf_repo": "me/not-uploaded"}
+    )
+
+    def missing(repo, name, local_dir):
+        raise EntryNotFoundError("404")
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", missing)
+
+    with pytest.raises(DownloadError, match="not in the Hugging Face repo me/not-uploaded"):
+        download_whisper(settings)
 
 
 def test_short_audio_is_padded_for_whisper():

@@ -130,6 +130,32 @@ Notes on each:
   uv pip install --reinstall --no-binary pywhispercpp --no-cache pywhispercpp==1.5.1
   ```
 
+### A Whisper model per language
+
+`transcribe.whisper.language_models` maps a language to its own model; every other language uses
+`model_path`. The language is known before transcription (given, or detected by ECAPA), so it
+picks the model, and the result's `model` field says which one ran. Each model loads on the
+first call in its language. The repo config sends Belarusian to
+[whisper-small-belarusian-v2](https://huggingface.co/sheptai/whisper-small-belarusian-v2)
+(Whisper small fine-tuned on Belarusian FLEURS): it should be far better on Belarusian than
+large-v3-turbo, and is not used for any other language, where fine-tuning costs quality.
+
+That model is in transformers format; whisper.cpp needs ggml. Converting it once
+(`convert-h5-to-ggml.py` needs torch and transformers, which the `convert` extra has):
+
+```bash
+git clone --depth 1 https://github.com/ggml-org/whisper.cpp
+git clone --depth 1 https://github.com/openai/whisper          # mel filters for the converter
+uv run hf download sheptai/whisper-small-belarusian-v2 --local-dir whisper-small-be
+mkdir -p out
+uv run --extra convert python whisper.cpp/models/convert-h5-to-ggml.py whisper-small-be whisper out
+cmake -S whisper.cpp -B whisper.cpp/build && cmake --build whisper.cpp/build -j --target whisper-quantize
+whisper.cpp/build/bin/whisper-quantize out/ggml-model.bin ggml-small-be-q5_0.bin q5_0
+```
+
+Then upload `ggml-small-be-q5_0.bin` to the model's repo (the name and repo in the config are
+what `mcp-asr-mt download whisper` fetches) or copy it to `models/whisper/`.
+
 The whisper.cpp and ECAPA code is adapted from voice-agent (copied, not imported, so this repo
 stands alone).
 

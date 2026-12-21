@@ -203,6 +203,7 @@ async def test_transcribe_from_path(client, wav_file):
         "language": "pl",
         "language_detected": False,
         "backend": "fake",
+        "model": None,
     }
 
 

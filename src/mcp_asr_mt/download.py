@@ -13,21 +13,29 @@ from mcp_asr_mt.backends.ecapa import CHECKPOINT
 from mcp_asr_mt.backends.nllb import SPM_FILE
 from mcp_asr_mt.config import Config, EcapaSettings, NLLBSettings, WhisperSettings
 
-WHISPER_REPO = "ggerganov/whisper.cpp"
-
 
 class DownloadError(Exception):
     pass
 
 
-def download_whisper(settings: WhisperSettings) -> Path:
-    """The ggml file named by `model_path`, from ggerganov/whisper.cpp."""
-    path = settings.model_path
-    if not path.is_file():
-        from huggingface_hub import hf_hub_download
+def download_whisper(settings: WhisperSettings) -> list[Path]:
+    """Every ggml file the settings name: the default model and the per-language ones."""
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import EntryNotFoundError, RepositoryNotFoundError
 
-        hf_hub_download(WHISPER_REPO, path.name, local_dir=path.parent)
-    return path
+    paths = []
+    for model in settings.all_models():
+        path = model.model_path
+        if not path.is_file():
+            try:
+                hf_hub_download(model.hf_repo, path.name, local_dir=path.parent)
+            except (EntryNotFoundError, RepositoryNotFoundError) as e:
+                raise DownloadError(
+                    f"{path.name} is not in the Hugging Face repo {model.hf_repo}: upload it there "
+                    "(README, 'A Whisper model per language') or fix the config."
+                ) from e
+        paths.append(path)
+    return paths
 
 
 def download_ecapa(settings: EcapaSettings) -> Path:
@@ -64,7 +72,7 @@ def download_nllb(settings: NLLBSettings) -> Path:
     return model_dir
 
 
-MODELS: dict[str, Callable[[Config], Path]] = {
+MODELS: dict[str, Callable[[Config], Path | list[Path]]] = {
     "whisper": lambda config: download_whisper(config.transcribe.whisper),
     "ecapa": lambda config: download_ecapa(config.detect_language.ecapa),
     "nllb": lambda config: download_nllb(config.translate.nllb),
@@ -84,4 +92,6 @@ def models_in_use(config: Config) -> list[str]:
 def download(config: Config, names: Sequence[str], log: Callable[[str], None] = print) -> None:
     for name in names:
         log(f"{name}: preparing…")
-        log(f"{name}: ready in {MODELS[name](config)}")
+        result = MODELS[name](config)
+        for path in result if isinstance(result, list) else [result]:
+            log(f"{name}: ready in {path}")

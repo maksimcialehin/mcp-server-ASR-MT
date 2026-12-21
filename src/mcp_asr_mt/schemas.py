@@ -30,6 +30,7 @@ class TranscriptionResult(BaseModel):
     language: LanguageCode
     language_detected: bool = Field(description="True if the language was detected, not given")
     backend: str
+    model: str | None = Field(None, description="Model used, for backends with one per language")
 
 
 class GlossaryEntry(BaseModel):

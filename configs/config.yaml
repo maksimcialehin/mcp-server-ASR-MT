@@ -31,6 +31,11 @@ transcribe:
   backend: fake               # fake | whisper
   whisper:                    # whisper.cpp model file: `mcp-asr-mt download whisper`
     model_path: ../models/whisper/ggml-large-v3-turbo-q5_0.bin
+    hf_repo: ggerganov/whisper.cpp
+    language_models:          # a model per language; the rest use model_path
+      be:                     # Whisper small fine-tuned on Belarusian FLEURS, converted to ggml
+        model_path: ../models/whisper/ggml-small-be-q5_0.bin
+        hf_repo: sheptai/whisper-small-belarusian-v2
     use_gpu: true             # needs a CUDA build of pywhispercpp (README); else warns, uses CPU
     n_threads: 4
 

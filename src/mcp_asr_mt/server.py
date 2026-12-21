@@ -153,6 +153,7 @@ def create_server(
             language=transcription.language,
             language_detected=language_detected,
             backend=backends.transcriber.name,
+            model=transcription.model,
         )
 
     @server.tool(annotations=read_only)

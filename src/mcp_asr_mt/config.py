@@ -63,12 +63,36 @@ class NLLBSettings(_Section):
     n_threads: int = Field(4, ge=1)
 
 
+WHISPER_CPP_REPO = "ggerganov/whisper.cpp"
+
+
+class WhisperModel(_Section):
+    """A whisper.cpp ggml file; `download` fetches the file of that name from `hf_repo`."""
+
+    model_path: ConfigPath
+    hf_repo: str = WHISPER_CPP_REPO
+
+
 class WhisperSettings(_Section):
-    """whisper.cpp model file (`mcp-asr-mt download whisper`, from ggerganov/whisper.cpp)."""
+    """whisper.cpp models (`mcp-asr-mt download whisper`)."""
 
     model_path: ConfigPath = Path("../models/whisper/ggml-large-v3-turbo-q5_0.bin")
+    hf_repo: str = WHISPER_CPP_REPO
+    # Models for single languages, such as one fine-tuned for Belarusian. The language is known
+    # before transcription (given, or detected from the audio), so it picks the model.
+    language_models: dict[LanguageCode, WhisperModel] = Field(default_factory=dict)
     use_gpu: bool = True  # needs a CUDA build of pywhispercpp; otherwise warns and uses CPU
     n_threads: int = Field(4, ge=1)
+
+    @property
+    def default_model(self) -> WhisperModel:
+        return WhisperModel(model_path=self.model_path, hf_repo=self.hf_repo)
+
+    def model_for(self, language: LanguageCode) -> WhisperModel:
+        return self.language_models.get(language, self.default_model)
+
+    def all_models(self) -> list[WhisperModel]:
+        return [self.default_model, *self.language_models.values()]
 
 
 class EcapaSettings(_Section):

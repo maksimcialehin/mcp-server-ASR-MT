@@ -15,9 +15,10 @@ MCP client ──MCP──► mcp-server-ASR-MT
  voice-agent)                                   └──► llama-server
 ```
 
-> Status: **stage 4: evaluated.** Every tool has a real backend: NLLB-200 (CTranslate2) or a
+> Status: **stages 0–5 done.** Every tool has a real backend: NLLB-200 (CTranslate2) or a
 > local LLM for translation, whisper.cpp for transcription, ECAPA for spoken language ID; all
-> of them are measured on FLEURS in [docs/evaluation.md](docs/evaluation.md).
+> of them are measured on FLEURS in [docs/evaluation.md](docs/evaluation.md). The server runs
+> over stdio or streamable HTTP, and in Docker.
 
 ## Tools and resources
 
@@ -191,6 +192,62 @@ So: the LLM into English and Polish, NLLB into Belarusian. Whisper large-v3-turb
 uv run python -m mcp_asr_mt.evaluation --help   # mt | asr | report
 ```
 
+## Serving over HTTP and Docker
+
+Over streamable HTTP the server listens on `http://<host>:<port>/mcp` and answers `GET /health`
+(backend names; loads no model). What the HTTP transport adds:
+
+- **Host / Origin checks** against `server.allowed_hosts` / `allowed_origins` (DNS rebinding
+  protection), on every bind address, not only localhost.
+- **Request size** sized for inline audio: base64 grows a file by 4/3, so the limit follows
+  `audio.max_bytes` (the SDK default of 4 MiB would refuse a 3 MB recording).
+- **No file access by default** in [`configs/docker.yaml`](configs/docker.yaml)
+  (`audio.allow_paths: false`); the server warns when paths are allowed over HTTP.
+- **No authentication:** keep it on localhost or behind a proxy that authenticates.
+
+[`docker-compose.yml`](docker-compose.yml) runs the server (CPU image: NLLB, whisper.cpp,
+ECAPA, ffmpeg; 1.95 GB) next to llama-server (official llama.cpp CUDA image, Gemma 4 E4B), which
+does text language ID. Models live in `./models`, mounted into the container:
+
+```bash
+docker compose run --rm --no-deps mcp download whisper ecapa   # once, into ./models
+uv run --extra convert mcp-asr-mt download nllb   # NLLB is converted on the host (torch, 2.5 GB)
+docker compose up -d
+curl http://127.0.0.1:8765/health
+claude mcp add --transport http asr-mt http://127.0.0.1:8765/mcp   # Claude Code
+```
+
+The server loads every model offline: `download` is the only command that goes to Hugging Face.
+
+**Demo** ([`examples/demo.py`](examples/demo.py)): speech → language → text → translations,
+through the MCP tools, with timings. Against the container, on FLEURS clips (CPU; output abbreviated):
+
+```bash
+uv run python examples/demo.py --fleurs be --to en pl
+uv run python examples/demo.py --audio speech.m4a --to en         # any file ffmpeg reads
+uv run python examples/demo.py --stdio -c configs/config.yaml --fleurs pl --to be
+```
+
+```
+detect_language  (2.03 s)   language: be   confidence: 0.99999   backend: ecapa
+transcribe      (20.25 s)   Дэль Потрамеў піравагу ў пачатку гудруга гасэту, аднак калі лік став 6-6 …
+translate → en   (1.53 s)   Del Potremov pitched at the beginning of a generous pitch, but when the score was 6-6 …
+```
+
+(The Belarusian transcript is where errors come from; see the evaluation.)
+
+**Behind a VPN.** If containers cannot reach the internet (TLS handshakes time out) while the
+host can, the VPN tunnel probably has a smaller MTU than Docker's bridge (WireGuard: 1280).
+Build with `docker build --network host .`, and give the compose network the tunnel's MTU in a
+`docker-compose.override.yml`:
+
+```yaml
+networks:
+  default:
+    driver_opts:
+      com.docker.network.driver.mtu: "1280"
+```
+
 ## Configuration
 
 [`configs/config.yaml`](configs/config.yaml) is the single source of truth: each tool picks its
@@ -225,8 +282,11 @@ src/mcp_asr_mt/
 ├── evaluation/     # FLEURS evaluation: `python -m mcp_asr_mt.evaluation`
 ├── config.py
 └── cli.py          # `mcp-asr-mt config | serve | download`
-tests/              # in-process MCP client tests, a fake LLM server, stdio end to end,
-                    # real-model tests (test_models.py, skipped without models)
+tests/              # in-process MCP client tests, a fake LLM server, stdio and HTTP end to
+                    # end, real-model tests (test_models.py, skipped without models)
+configs/            # config.yaml (local, stdio), docker.yaml (compose, HTTP)
+examples/           # demo.py, Claude Desktop config
+Dockerfile, docker-compose.yml
 ```
 
 ## Roadmap
@@ -240,4 +300,5 @@ tests/              # in-process MCP client tests, a fake LLM server, stdio end 
       ECAPA LID, ffmpeg decoding, `download` command
 - [x] **4. Evaluation:** LLM vs NLLB: chrF on FLEURS (en / pl / be), latency, memory;
       Whisper WER, ECAPA accuracy ([docs/evaluation.md](docs/evaluation.md))
-- [ ] **5. Packaging:** streamable HTTP, Docker, docker-compose, demo
+- [x] **5. Packaging:** streamable HTTP (host checks, body limit for audio, `/health`),
+      Docker image, docker-compose with llama-server, demo client

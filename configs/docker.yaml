@@ -1,0 +1,59 @@
+# Configuration for docker-compose.yml: streamable HTTP, local models, llama-server next door.
+# Paths resolve against this file's directory (/app/configs in the image).
+
+server:
+  name: asr-mt
+  transport: streamable-http
+  host: 0.0.0.0               # inside the container; compose publishes it on 127.0.0.1 only
+  port: 8765
+  path: /mcp
+  # Host headers clients may use: the published port on this machine, and the compose service.
+  allowed_hosts: ["127.0.0.1:*", "localhost:*", "[::1]:*", "mcp:*"]
+  allowed_origins: ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
+
+llm:
+  base_url: http://llama:8080/v1   # the `llama` compose service
+  model: local
+  temperature: 0.0
+  max_tokens: 2048
+  timeout_s: 60
+  max_retries: 3              # llama-server answers 503 while it loads the model
+
+translate:
+  # NLLB: clearly better into Belarusian (docs/evaluation.md); switch to `llm` for slightly
+  # better English / Polish and glossary terms in the prompt.
+  backend: nllb
+  use_glossary: true
+  nllb:
+    model_dir: ../models/nllb-200-distilled-600M-ct2-int8
+    device: cpu
+    compute_type: int8
+    beam_size: 4
+    n_threads: 4
+
+transcribe:
+  backend: whisper
+  whisper:
+    model_path: ../models/whisper/ggml-large-v3-turbo-q5_0.bin
+    # Uncomment once the ggml file is on Hugging Face, then `docker compose run --rm mcp download`.
+    # language_models:
+    #   be:
+    #     model_path: ../models/whisper/ggml-small-be-q5_0.bin
+    #     hf_repo: sheptai/whisper-small-belarusian-v2
+    use_gpu: false            # the PyPI pywhispercpp wheel in the image is CPU-only
+    n_threads: 8
+
+detect_language:
+  text_backend: llm
+  audio_backend: ecapa
+  languages: [en, pl, be]
+  ecapa:
+    model_dir: ../models/lid/voxlingua107-ecapa
+
+glossary:
+  path: ../data/glossary.yaml
+
+audio:
+  max_bytes: 26214400
+  max_duration_s: 600
+  allow_paths: false          # HTTP clients send audio inline (base64)

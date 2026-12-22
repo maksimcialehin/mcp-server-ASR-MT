@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
         print(yaml.safe_dump(dumped, sort_keys=False, allow_unicode=True), end="")
     elif args.command == "serve":
         # Imported here so `config` stays fast and works without the server's dependencies.
-        from mcp_asr_mt.server import create_server
+        from mcp_asr_mt.server import create_server, http_options
 
         # httpx logs every LLM request at INFO; keep the client's server log readable.
         logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -51,7 +51,12 @@ def main(argv: list[str] | None = None) -> int:
             # stdout is the protocol channel from here on: nothing else may print to it.
             server.run("stdio")
         else:
-            server.run("streamable-http", host=config.server.host, port=config.server.port)
+            if config.audio.allow_paths:
+                logging.getLogger(__name__).warning(
+                    "audio.allow_paths is on over HTTP: clients can make the server read any "
+                    "audio file it can access. Turn it off unless the clients are trusted."
+                )
+            server.run("streamable-http", **http_options(config))
     elif args.command == "download":
         from mcp_asr_mt.download import DownloadError, download, models_in_use
 

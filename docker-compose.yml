@@ -1,0 +1,51 @@
+# The MCP server and the LLM it uses for text language ID (and translation, if configured).
+#
+#   docker compose run --rm --no-deps mcp download whisper ecapa   # once: models into ./models
+#   uv run --extra convert mcp-asr-mt download nllb                # NLLB: converted on the host
+#   docker compose up -d                                      # http://127.0.0.1:8765/mcp
+#
+# Needs the NVIDIA Container Toolkit for the llama service; without a GPU, use the CPU image
+# (ghcr.io/ggml-org/llama.cpp:server) and drop the `deploy` block.
+
+services:
+  mcp:
+    build:
+      context: .
+      args:
+        EXTRAS: nmt asr lid
+    image: mcp-server-asr-mt:latest
+    ports:
+      - "127.0.0.1:8765:8765"   # this machine only: the server has no authentication
+    volumes:
+      - ./models:/app/models    # read by the backends, written by `download`
+    depends_on:
+      llama:
+        condition: service_healthy
+    restart: unless-stopped
+
+  llama:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    command: >
+      -hf google/gemma-4-E4B-it-qat-q4_0-gguf --hf-file gemma-4-E4B_q4_0-it.gguf
+      --host 0.0.0.0 --port 8080 --n-gpu-layers 99 --ctx-size 8192 --parallel 2
+      --jinja --reasoning off --no-mmproj
+    environment:
+      LLAMA_CACHE: /models          # GGUF downloads, kept across restarts
+    volumes:
+      - llama-models:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 60                   # the first start downloads ~3 GB
+    restart: unless-stopped
+
+volumes:
+  llama-models:

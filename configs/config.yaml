@@ -4,8 +4,11 @@
 server:
   name: asr-mt
   transport: stdio            # stdio | streamable-http
-  host: 127.0.0.1             # streamable-http only
+  host: 127.0.0.1             # streamable-http only, like the four settings below
   port: 8765
+  path: /mcp                  # endpoint: http://<host>:<port>/mcp; GET /health for checks
+  allowed_hosts: ["127.0.0.1:*", "localhost:*", "[::1]:*"]   # Host header check (DNS rebinding)
+  allowed_origins: ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
 
 llm:                          # OpenAI-compatible server for every `llm` backend, e.g. llama-server
   base_url: http://127.0.0.1:8081/v1   # voice-agent's scripts/llama_server.sh uses 8081

@@ -138,11 +138,23 @@ class AudioConfig(_Section):
     allow_paths: bool = True
 
 
+LOCAL_HOSTS = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
+
+
 class ServerConfig(_Section):
     name: str = "asr-mt"
     transport: Literal["stdio", "streamable-http"] = "stdio"
+    # streamable-http only:
     host: str = "127.0.0.1"
     port: int = Field(8765, ge=1, le=65535)
+    path: str = "/mcp"
+    # DNS rebinding protection: the Host header must match one of these (`:*` = any port).
+    # Add the names clients use to reach the server, e.g. a compose service name.
+    allowed_hosts: list[str] = Field(default_factory=lambda: list(LOCAL_HOSTS))
+    # Browser origins allowed to call the server (requests without Origin are not affected).
+    allowed_origins: list[str] = Field(
+        default_factory=lambda: [f"http://{host}" for host in LOCAL_HOSTS]
+    )
 
 
 class Config(_Section):

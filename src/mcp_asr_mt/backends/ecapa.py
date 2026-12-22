@@ -72,9 +72,13 @@ class _Ecapa:
         logging.getLogger("speechbrain").setLevel(logging.ERROR)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            # A local directory as the source: loads offline, never downloads at serve time.
+            # Loads offline, never downloads at serve time: the source is the local directory,
+            # and so is `pretrained_path`, which the model's hyperparams.yaml points at the Hub.
             self._model: Any = EncoderClassifier.from_hparams(
-                source=model_dir, savedir=model_dir, run_opts={"device": "cpu"}
+                source=model_dir,
+                savedir=model_dir,
+                run_opts={"device": "cpu"},
+                overrides={"pretrained_path": model_dir},
             )
         self._torch = torch
         labels = self._model.hparams.label_encoder.ind2lab

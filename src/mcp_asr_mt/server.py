@@ -5,12 +5,15 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from importlib.metadata import version
-from typing import Annotated
+from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError, ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 from mcp_asr_mt.audio import AudioClip, AudioInputError, read_audio
 from mcp_asr_mt.backends import BackendError, Backends, build_backends
@@ -178,4 +181,39 @@ def create_server(
             raise ResourceNotFoundError(f"No glossary entry for {term!r}.")
         return GlossaryMatches(query=term, entries=entries).model_dump_json()
 
+    @server.custom_route("/health", methods=["GET"])
+    async def health(request: Request) -> Response:
+        """For container health checks (streamable-http). Does not load any model."""
+        return JSONResponse(
+            {
+                "status": "ok",
+                "server": config.server.name,
+                "version": version("mcp-server-asr-mt"),
+                "backends": {
+                    "translate": backends.translator.name,
+                    "transcribe": backends.transcriber.name,
+                    "detect_language_text": backends.text_detector.name,
+                    "detect_language_audio": backends.audio_detector.name,
+                },
+            }
+        )
+
     return server
+
+
+def http_options(config: Config) -> dict[str, Any]:
+    """Keyword arguments for `MCPServer.run("streamable-http", ...)`."""
+    # Audio comes inline as base64 (4/3 of the file size) inside a JSON-RPC request; the SDK's
+    # default 4 MiB body limit would reject files well under `audio.max_bytes`.
+    max_body = config.audio.max_bytes * 4 // 3 + MAX_TEXT_CHARS * 4 + 64 * 1024
+    return {
+        "host": config.server.host,
+        "port": config.server.port,
+        "streamable_http_path": config.server.path,
+        "max_request_body_size": max_body,
+        "transport_security": TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=config.server.allowed_hosts,
+            allowed_origins=config.server.allowed_origins,
+        ),
+    }

@@ -993,6 +993,7 @@ dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "starlette" },
 ]
 
 [package.optional-dependencies]
@@ -1042,6 +1043,7 @@ requires-dist = [
     { name = "sacrebleu", marker = "extra == 'eval'", specifier = ">=2.6.0" },
     { name = "sentencepiece", marker = "extra == 'nmt'", specifier = ">=0.2.3" },
     { name = "speechbrain", marker = "extra == 'lid'", specifier = ">=1.1.2" },
+    { name = "starlette", specifier = ">=1.11.2" },
     { name = "torch", marker = "extra == 'convert'", specifier = ">=2.16.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "extra == 'lid'", specifier = ">=2.16.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torchaudio", marker = "extra == 'lid'", specifier = ">=2.11.1", index = "https://download.pytorch.org/whl/cpu" },
